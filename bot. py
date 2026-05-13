@@ -1,0 +1,117 @@
+import os, json, random, threading, time, requests
+from flask import Flask
+from datetime import datetime, timedelta
+from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import (
+    Application, CommandHandler, CallbackQueryHandler, 
+    MessageHandler, filters, ContextTypes, ConversationHandler
+)
+
+# --- 1. خادم الويب (للبقاء حياً 24/7) ---
+app = Flask('')
+@app.route('/')
+def home(): return "البوت يعمل الآن بنظام 24/24 ساعة دون توقف!"
+
+def run(): app.run(host='0.0.0.0', port=8080)
+def keep_alive(): threading.Thread(target=run).start()
+
+# --- 2. إعدادات المطور والبيانات ---
+ADMIN_ID = 6998643254 # الأيدي الخاص بك
+TOKEN = "8759128849:AAFyNECwINi3Mn3dK7wtSk0tpik0UrxSXys" # توكن البوت
+DEVELOPER = "@Hason_EXE" # معرف المطور
+CHANNEL_URL = "https://t.me/Sami_7965503529" # رابط القناة
+CHANNEL_USERNAME = "@Sami_7965503529" # يوزر القناة للتحقق
+
+G_ID, G_AMT, TRANS_ID, TRANS_AMT = range(4)
+
+def load_data():
+    if os.path.exists("users_data.json"):
+        with open("users_data.json", "r", encoding="utf-8") as f: return json.load(f)
+    return {}
+
+def save_data(data):
+    with open("users_data.json", "w", encoding="utf-8") as f: 
+        json.dump(data, f, ensure_ascii=False, indent=2)
+
+# --- 3. ميزة التحقق من الاشتراك الإجباري ---
+async def is_subscribed(context, user_id):
+    try:
+        member = await context.bot.get_chat_member(chat_id=CHANNEL_USERNAME, user_id=user_id)
+        return member.status in ['member', 'administrator', 'creator']
+    except: return True 
+
+# --- 4. لوحة المفاتيح (تصميم بوتات النجوم المحترف) ---
+def main_kb(user_id):
+    kb = [
+        [InlineKeyboardButton("🎁 الهدية اليومية", callback_data='daily'), 
+         InlineKeyboardButton("💸 تحويل نقاط", callback_data='transfer')],
+        [InlineKeyboardButton("🎰 عجلة الحظ", callback_data='spin'), 
+         InlineKeyboardButton("🎲 لعبة النرد", callback_data='dice')],
+        [InlineKeyboardButton("💰 رصيدي", callback_data='bal'), 
+         InlineKeyboardButton("📊 المتصدرين", callback_data='top')],
+        [InlineKeyboardButton("📢 قناة البوت", url=CHANNEL_URL), 
+         InlineKeyboardButton("👨‍💻 المطور", url=f"https://t.me/{DEVELOPER[1:]}")],
+    ]
+    if user_id == ADMIN_ID:
+        kb.append([InlineKeyboardButton("👑 لوحة الأدمن", callback_data='admin')])
+    return InlineKeyboardMarkup(kb)
+
+# --- 5. أوامر ومعالجة البوت ---
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    u_id = update.effective_user.id
+    if not await is_subscribed(context, u_id):
+        return await update.message.reply_text(f"⚠️ يجب عليك الاشتراك في قناة البوت أولاً:\n{CHANNEL_URL}")
+
+    data = load_data()
+    if str(u_id) not in data:
+        data[str(u_id)] = {"points": 0, "last_daily": "", "username": update.effective_user.username or "Unknown"}
+        save_data(data)
+    
+    await update.message.reply_text(
+        f"🚀 أهلاً بك في متجر النجوم!\n💰 رصيدك الحالي: {data[str(u_id)]['points']} نقطة",
+        reply_markup=main_kb(u_id)
+    )
+
+async def btn_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    u_id = str(query.from_user.id)
+    data = load_data()
+    await query.answer()
+
+    if query.data == "daily":
+        now = datetime.now()
+        last = data[u_id].get("last_daily", "")
+        if last and now < datetime.strptime(last, "%Y-%m-%d %H:%M:%S") + timedelta(hours=24):
+            await query.message.reply_text("⏳ لقد استلمت هديتك اليومية بالفعل، عد بعد 24 ساعة!")
+        else:
+            data[u_id]["points"] += 10 # الهدية اليومية تعطي 10 نقاط
+            data[u_id]["last_daily"] = now.strftime("%Y-%m-%d %H:%M:%S")
+            save_data(data)
+            await query.message.reply_text("🎁 مبروك! حصلت على 10 نقاط يومية.")
+
+    elif query.data == "bal":
+        await query.message.reply_text(f"💰 رصيدك الحالي هو: {data[u_id]['points']} نقطة")
+
+    elif query.data == "top":
+        top = sorted(data.items(), key=lambda x: x[1]['points'], reverse=True)[:5]
+        msg = "📊 قائمة أغنى 5 مستخدمين:\n"
+        for i, (uid, info) in enumerate(top, 1):
+            msg += f"{i}- {info['username']} : {info['points']} 🌟\n"
+        await query.message.reply_text(msg)
+
+    elif query.data == "admin" and int(u_id) == ADMIN_ID:
+        kb = [[InlineKeyboardButton("💎 إعطاء نقاط", callback_data="adm_add")]]
+        await query.edit_message_text("👑 لوحة تحكم المطور:", reply_markup=InlineKeyboardMarkup(kb))
+
+# --- تشغيل البوت ---
+def main():
+    keep_alive() # تفعيل نظام الـ 24 ساعة
+    app_bot = Application.builder().token(TOKEN).build()
+    
+    app_bot.add_handler(CommandHandler("start", start))
+    app_bot.add_handler(CallbackQueryHandler(btn_handler))
+    
+    print("🤖 البوت يعمل الآن بنجاح...")
+    app_bot.run_polling()
+
+if __name__ == "__main__": main()
